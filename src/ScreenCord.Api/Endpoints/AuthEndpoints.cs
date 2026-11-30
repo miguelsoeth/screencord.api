@@ -95,6 +95,16 @@ public static class AuthEndpoints
         ApplyIdentity(user, identity);
         user.LastLoginAtUtc = now;
 
+        return await IssueSessionAsync(db, user, now, configuration, cancellationToken);
+    }
+
+    /// <summary>
+    /// Abre uma sessão para o usuário (gravando também o que já estiver pendente no contexto) e devolve o
+    /// <see cref="LoginResponse"/>. Vale para os dois tipos de conta.
+    /// </summary>
+    internal static async Task<IResult> IssueSessionAsync(
+        AppDbContext db, User user, DateTimeOffset now, IConfiguration configuration, CancellationToken cancellationToken)
+    {
         var lifetimeDays = Math.Clamp(configuration.GetValue("Session:LifetimeDays", 30), 1, 365);
         var token = SessionTokens.Create();
         var session = new Session

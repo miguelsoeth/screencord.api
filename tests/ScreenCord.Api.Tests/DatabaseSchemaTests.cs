@@ -29,6 +29,28 @@ public class DatabaseSchemaTests
     }
 
     [Fact]
+    public void BancoDeAntesDasContasComEmail_GanhaTabelasEColunaEOsUsuariosContinuamDoDiscord()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+
+        db.Database.EnsureCreated();
+        db.Database.ExecuteSqlRaw("DROP TABLE EmailCodes; DROP TABLE EmailAccounts; ALTER TABLE Users DROP COLUMN Kind;");
+        db.Database.ExecuteSqlRaw("INSERT INTO Users (Id, DiscordId, Username, CreatedAtUtc, LastLoginAtUtc) VALUES ({0}, '1001', 'ana', 0, 0)", Guid.NewGuid());
+
+        DatabaseSchema.Ensure(db);
+        DatabaseSchema.Ensure(db);
+
+        var user = db.Users.Single();
+        Assert.Null(user.Kind);
+        Assert.Equal(ScreenCord.Contracts.AccountKind.Discord, user.PublicKind);
+        Assert.Equal("1001", user.PublicDiscordId);
+        Assert.Equal(0, db.EmailAccounts.Count());
+        Assert.Equal(0, db.EmailCodes.Count());
+    }
+
+    [Fact]
     public void BancoDeVersaoAnterior_GanhaAsColunasNovasSemPerderDados()
     {
         using var connection = new SqliteConnection("Data Source=:memory:");

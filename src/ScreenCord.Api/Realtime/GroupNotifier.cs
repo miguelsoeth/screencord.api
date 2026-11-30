@@ -98,7 +98,7 @@ public static class GroupQueries
                     .Where(users.ContainsKey)
                     .Select(id => users[id])
                     .OrderBy(u => u.GlobalName ?? u.Username, StringComparer.CurrentCultureIgnoreCase)
-                    .Select(u => new PresenceUserDto(u.Id, u.DiscordId, u.Username, u.GlobalName, u.Discriminator, u.AvatarHash))
+                    .Select(u => new PresenceUserDto(u.Id, u.PublicDiscordId, u.Username, u.GlobalName, u.Discriminator, u.AvatarHash, u.PublicKind))
                     .ToList(),
                 s.Version,
                 s.Shares.Where(share => users.ContainsKey(share.UserId)).ToList()));

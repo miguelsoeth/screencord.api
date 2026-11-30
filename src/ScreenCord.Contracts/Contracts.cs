@@ -20,6 +20,9 @@ public enum RelationshipStatus
     PendingIncoming,
 }
 
+/// <param name="DiscordId">Snowflake do Discord; "0" nas contas com e-mail (<see cref="Kind"/>).</param>
+/// <param name="Username">Nome de usuário do Discord ou o nome de usuário escolhido na conta com e-mail.</param>
+/// <param name="Kind">Tipo da conta; ausente nas versões da API anteriores às contas com e-mail (vale Discord).</param>
 public sealed record UserDto(
     Guid Id,
     string DiscordId,
@@ -27,7 +30,98 @@ public sealed record UserDto(
     string? GlobalName,
     string? Discriminator,
     string? AvatarHash,
-    RelationshipStatus Relationship);
+    RelationshipStatus Relationship,
+    AccountKind Kind = AccountKind.Discord);
+
+/// <summary>
+/// Como a conta entra na API: pelo Discord (OAuth2) ou com e-mail e senha. Quem não conhece o campo (versões antigas do
+/// aplicativo) trata todas como do Discord; a conta com e-mail chega com <c>DiscordId</c> "0" e fica com a foto padrão.
+/// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter<AccountKind>))]
+public enum AccountKind
+{
+    Discord,
+    Email,
+}
+
+/// <summary>
+/// Corpo de <c>POST /auth/email/register</c>: cria uma conta sem Discord. Ela só entra depois de confirmar o e-mail com
+/// o código enviado (<see cref="EmailVerifyRequest"/>). <paramref name="Language"/> (pt, en, es) é o idioma dos e-mails.
+/// </summary>
+/// <param name="Name">Nome de exibição (vai em <c>GlobalName</c>), livre e não único.</param>
+/// <param name="Username">Nome de usuário (vai em <c>Username</c>): único, com o @ na frente na tela, como no Discord.</param>
+public sealed record EmailRegisterRequest(string Name, string Username, string Email, string Password, string? Language = null);
+
+/// <summary>Corpo de <c>POST /auth/email/login</c>: <paramref name="Login"/> é o e-mail ou o nome de usuário.</summary>
+public sealed record EmailLoginRequest(string Login, string Password, string? Language = null);
+
+/// <summary>Corpo de <c>POST /auth/email/verify</c>: o código enviado no cadastro. <paramref name="Login"/> é o e-mail ou o nome de usuário.</summary>
+public sealed record EmailVerifyRequest(string Login, string Code);
+
+/// <summary>
+/// Corpo de <c>POST /auth/email/resend</c> (novo código de confirmação) e <c>POST /auth/email/forgot</c> (código de
+/// recuperação da senha). <paramref name="Login"/> é o e-mail ou o nome de usuário; a resposta é sempre 202, exista a conta ou não.
+/// </summary>
+public sealed record EmailCodeRequest(string Login, string? Language = null);
+
+/// <summary>Corpo de <c>POST /auth/email/reset</c>: o código de recuperação e a senha nova.</summary>
+public sealed record PasswordResetRequest(string Login, string Code, string NewPassword);
+
+/// <summary>Resposta 202 do cadastro: o e-mail (normalizado) que recebeu o código de confirmação.</summary>
+public sealed record EmailCodeSent(string Email);
+
+/// <summary>Regras das contas com e-mail, conferidas pela API e pelo aplicativo (antes de enviar).</summary>
+public static class EmailAccountRules
+{
+    public const int MaxNameLength = 32;
+    public const int MinUsernameLength = 2;
+    public const int MaxUsernameLength = 32;
+    public const int MaxEmailLength = 254;
+    public const int MinPasswordLength = 8;
+    public const int MaxPasswordLength = 128;
+    public const int CodeLength = 6;
+
+    public static readonly string[] Languages = ["pt", "en", "es"];
+
+    /// <summary>Sem espaços nas pontas e sem caracteres de controle; null se ficar vazio ou longo demais.</summary>
+    public static string? NormalizeName(string? name)
+    {
+        var value = (name ?? "").Trim();
+        return value.Length is > 0 and <= MaxNameLength && !value.Any(char.IsControl) ? value : null;
+    }
+
+    /// <summary>Nome de usuário: minúsculas, sem o @ do começo (se a pessoa digitar); letras a-z, números, "_" e "." (como os nomes do Discord). Null se inválido.</summary>
+    public static string? NormalizeUsername(string? username)
+    {
+        var value = (username ?? "").Trim().TrimStart('@').ToLowerInvariant();
+        return value.Length is >= MinUsernameLength and <= MaxUsernameLength &&
+               value.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_' or '.') &&
+               !value.Contains("..")
+            ? value
+            : null;
+    }
+
+    /// <summary>Minúsculas e sem espaços nas pontas; confere só o formato (a posse se confirma pelo código). Null se inválido.</summary>
+    public static string? NormalizeEmail(string? email)
+    {
+        var value = (email ?? "").Trim().ToLowerInvariant();
+        var at = value.IndexOf('@');
+        return value.Length <= MaxEmailLength && at > 0 && at == value.LastIndexOf('@') &&
+               value.IndexOf('.', at) > at + 1 && !value.EndsWith('.') &&
+               !value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '<' or '>' or '"' or ',' or ';' or '(' or ')' or '[' or ']' or '\\')
+            ? value
+            : null;
+    }
+
+    public static bool IsValidPassword(string? password) =>
+        password is { Length: >= MinPasswordLength and <= MaxPasswordLength } && !string.IsNullOrWhiteSpace(password);
+
+    public static bool IsValidCode(string? code) =>
+        code is { Length: CodeLength } && code.All(char.IsAsciiDigit);
+
+    public static string NormalizeLanguage(string? language) =>
+        language is not null && Languages.Contains(language) ? language : "en";
+}
 
 public sealed record FriendRequestCreate(Guid UserId);
 
@@ -43,7 +137,8 @@ public sealed record PresenceUserDto(
     string Username,
     string? GlobalName,
     string? Discriminator,
-    string? AvatarHash);
+    string? AvatarHash,
+    AccountKind Kind = AccountKind.Discord);
 
 /// <summary>
 /// Grupo do qual o usuário autenticado faz parte. <see cref="ConnectedUsers"/> lista quem está
@@ -91,7 +186,8 @@ public sealed record GroupMemberDto(
     string? Discriminator,
     string? AvatarHash,
     bool IsConnected,
-    bool IsOwner = false);
+    bool IsOwner = false,
+    AccountKind Kind = AccountKind.Discord);
 
 /// <param name="CanDelete">Quem pediu os detalhes pode excluir o grupo (só quem o criou).</param>
 /// <param name="Settings">O que o grupo aceita transmitir; ausente nas versões da API anteriores a ele (vale tudo liberado).</param>

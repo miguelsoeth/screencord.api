@@ -154,13 +154,19 @@ Com a API rodando em Development (o padrão do `screencord.ps1` e do `dotnet run
 
 Fora de Development as duas rotas não são publicadas.
 
-Todas as rotas, exceto `/health`, `/limits`, `/auth/discord`, `/telemetry/errors` e o painel `/admin`, exigem `Authorization: Bearer <token de sessão>`.
+Todas as rotas, exceto `/health`, `/limits`, `/auth/discord`, `/auth/email/*`, `/telemetry/errors` e o painel `/admin`, exigem `Authorization: Bearer <token de sessão>`.
 
 | Método e rota | Descrição |
 |---|---|
 | `GET /health` | Verificação de disponibilidade. |
 | `GET /limits` | Limites do compartilhamento pela API: `{ relay: { maxHeight, maxFrameRate, maxBitrateKbps, profiles: [{ height, frameRate }] } }`. `profiles` são as combinações aceitas; uma combinação maior cobre as menores (720p a 60 fps cobre 540p a 60 fps e 720p a 30 fps). `maxHeight` e `maxFrameRate` são o maior de cada e valem sozinhos para apps antigos, que não leem `profiles`. Padrão: 720p a 60 fps ou 1080p a 30 fps, até 3000 kbps. Muda pelo painel `/admin` (vale na hora, fica no banco) ou, como padrão inicial, pela seção `RelayLimits`. |
 | `POST /auth/discord` | Corpo `{ "accessToken": "<token do Discord>" }`. Confirma o token com o Discord, cria/atualiza o usuário e devolve `{ token, expiresAtUtc, user }`. |
+| `POST /auth/email/register` | Conta sem Discord. Corpo `{ name, username, email, password, language }` (`name` é o nome de exibição; `username` é o nome de usuário, único, 2 a 32 de `a-z0-9_.`; senha de 8 a 128; `language` `pt`/`en`/`es` para os e-mails). Grava a conta sem confirmação e manda um código de 6 dígitos ao e-mail: 202 `{ email }`. 409 `email_taken` ou `username_taken` (o nome de usuário também não pode repetir o de uma conta do Discord já cadastrada); 503 `email_unavailable` sem SMTP. Cadastro não confirmado em 24 h libera o e-mail e o nome de usuário. |
+| `POST /auth/email/verify` | Corpo `{ login, code }` (`login` é o e-mail ou o nome de usuário). Confirma o e-mail e devolve `{ token, expiresAtUtc, user }`. Código vale 15 min e 5 tentativas; 400 `invalid_code`. |
+| `POST /auth/email/resend` | Corpo `{ login, language }`. Outro código de confirmação (no máximo um por minuto). Sempre 202. |
+| `POST /auth/email/login` | Corpo `{ login, password }`. Devolve a sessão; 401 `invalid_credentials` (igual para conta inexistente), 403 `email_not_verified` com a senha certa e o e-mail ainda não confirmado (manda um código novo), 429 `account_locked` por 15 min depois de 10 senhas erradas seguidas. |
+| `POST /auth/email/forgot` | Corpo `{ login, language }`. Manda um código de recuperação da senha. Sempre 202. |
+| `POST /auth/email/reset` | Corpo `{ login, code, newPassword }`. Troca a senha, encerra todas as sessões da conta e devolve uma sessão nova. |
 | `POST /auth/logout` | Encerra a sessão atual. |
 | `GET /me` | Usuário da sessão. |
 | `GET /users/search?q=` | Busca por nome de usuário ou de exibição (mínimo 2 caracteres, até 20 resultados, sem o próprio usuário). Cada item traz `relationship`. |
@@ -260,6 +266,8 @@ Como o login chega à API:
 3. A API chama `GET /oauth2/@me` no Discord, que informa o usuário **e para qual aplicativo o token foi emitido**. Tokens de outro aplicativo, sem o escopo `identify` ou inválidos são recusados.
 4. A API cria ou atualiza o usuário e devolve um token de sessão próprio. O token do Discord não é armazenado.
 5. O app usa só o token de sessão nas demais chamadas e o mantém apenas em memória; ao reabrir, repete o passo 2 silenciosamente.
+
+Contas sem Discord (e-mail e senha, `/auth/email/*`): a senha fica só como PBKDF2-HMAC-SHA256 (600 mil iterações, sal aleatório) e os códigos enviados por e-mail só como SHA-256. O app guarda o token de sessão cifrado com DPAPI, porque não há como refazer o login sem a senha. Nos DTOs a conta vem com `kind: "Email"` e `discordId: "0"` (as versões antigas do app mostram a foto padrão); no banco, `Users.DiscordId` guarda um valor interno não numérico, já que a coluna é obrigatória e única. Os e-mails saem pelo SMTP da seção `Smtp` (`Host`, `Port` 587 com STARTTLS, `Username`, `Password`, `FromAddress`, `FromName`); em Development sem SMTP, o código aparece no log da API.
 
 ## Segurança
 

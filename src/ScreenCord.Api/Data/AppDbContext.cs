@@ -21,6 +21,76 @@ public sealed class User
     public DateTimeOffset CreatedAtUtc { get; set; }
 
     public DateTimeOffset LastLoginAtUtc { get; set; }
+
+    /// <summary>
+    /// Tipo da conta. Nulo (contas criadas antes das contas com e-mail) vale Discord: coluna nova num banco existente
+    /// precisa aceitar nulo. A conta com e-mail tem em <see cref="DiscordId"/> um valor interno não numérico (a coluna
+    /// é obrigatória e única), que nunca sai da API: os DTOs mandam "0".
+    /// </summary>
+    public ScreenCord.Contracts.AccountKind? Kind { get; set; }
+
+    public bool IsEmailAccount => Kind == ScreenCord.Contracts.AccountKind.Email;
+
+    public ScreenCord.Contracts.AccountKind PublicKind => Kind ?? ScreenCord.Contracts.AccountKind.Discord;
+
+    /// <summary>O que vai nos DTOs: o snowflake do Discord, ou "0" (foto padrão) nas contas com e-mail.</summary>
+    public string PublicDiscordId => IsEmailAccount ? "0" : DiscordId;
+
+    /// <summary>Valor interno de <see cref="DiscordId"/> para conta com e-mail: não numérico, então nunca colide com o Discord.</summary>
+    public static string NewEmailAccountKey() =>
+        "e" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(9)).ToLowerInvariant();
+}
+
+/// <summary>Credenciais da conta com e-mail (uma por usuário do tipo <see cref="ScreenCord.Contracts.AccountKind.Email"/>).</summary>
+public sealed class EmailAccount
+{
+    public Guid UserId { get; set; }
+
+    /// <summary>Normalizado (<see cref="ScreenCord.Contracts.EmailAccountRules.NormalizeEmail"/>); único.</summary>
+    public required string Email { get; set; }
+
+    /// <summary>O nome de usuário normalizado; único entre as contas com e-mail (fica também em <see cref="User.Username"/>).</summary>
+    public required string Username { get; set; }
+
+    /// <summary>PBKDF2 (<see cref="Auth.PasswordHasher"/>); a senha nunca é guardada.</summary>
+    public required string PasswordHash { get; set; }
+
+    /// <summary>Nulo até a pessoa confirmar o e-mail com o código; antes disso a conta não entra nem aparece na busca.</summary>
+    public DateTimeOffset? VerifiedAtUtc { get; set; }
+
+    /// <summary>Idioma dos e-mails (pt, en, es).</summary>
+    public required string Language { get; set; }
+
+    public DateTimeOffset CreatedAtUtc { get; set; }
+
+    /// <summary>Senhas erradas seguidas; ao chegar no limite a conta fica bloqueada até <see cref="LockedUntilUtc"/>.</summary>
+    public int FailedLogins { get; set; }
+
+    public DateTimeOffset? LockedUntilUtc { get; set; }
+}
+
+public enum EmailCodePurpose
+{
+    Verify,
+    Reset,
+}
+
+/// <summary>Código de 6 dígitos enviado por e-mail (confirmação do cadastro ou recuperação da senha). Só o hash fica guardado.</summary>
+public sealed class EmailCode
+{
+    public Guid Id { get; set; }
+
+    public Guid UserId { get; set; }
+
+    public EmailCodePurpose Purpose { get; set; }
+
+    public required string CodeHash { get; set; }
+
+    public DateTimeOffset CreatedAtUtc { get; set; }
+
+    public DateTimeOffset ExpiresAtUtc { get; set; }
+
+    public int Attempts { get; set; }
 }
 
 public enum FriendshipStatus
@@ -121,6 +191,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
     public DbSet<Session> Sessions => Set<Session>();
 
+    public DbSet<EmailAccount> EmailAccounts => Set<EmailAccount>();
+
+    public DbSet<EmailCode> EmailCodes => Set<EmailCode>();
+
     public DbSet<Group> Groups => Set<Group>();
 
     public DbSet<GroupMember> GroupMembers => Set<GroupMember>();
@@ -142,6 +216,30 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             user.Property(u => u.GlobalName).HasMaxLength(64);
             user.Property(u => u.Discriminator).HasMaxLength(4);
             user.Property(u => u.AvatarHash).HasMaxLength(66);
+            user.Property(u => u.Kind).HasConversion<string>().HasMaxLength(16);
+            user.Ignore(u => u.IsEmailAccount);
+            user.Ignore(u => u.PublicKind);
+            user.Ignore(u => u.PublicDiscordId);
+        });
+
+        modelBuilder.Entity<EmailAccount>(account =>
+        {
+            account.HasKey(a => a.UserId);
+            account.HasIndex(a => a.Email).IsUnique();
+            account.HasIndex(a => a.Username).IsUnique();
+            account.Property(a => a.Email).HasMaxLength(ScreenCord.Contracts.EmailAccountRules.MaxEmailLength);
+            account.Property(a => a.Username).HasMaxLength(ScreenCord.Contracts.EmailAccountRules.MaxUsernameLength);
+            account.Property(a => a.PasswordHash).HasMaxLength(200);
+            account.Property(a => a.Language).HasMaxLength(8);
+            account.HasOne<User>().WithOne().HasForeignKey<EmailAccount>(a => a.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<EmailCode>(code =>
+        {
+            code.HasIndex(c => new { c.UserId, c.Purpose });
+            code.Property(c => c.Purpose).HasConversion<string>().HasMaxLength(16);
+            code.Property(c => c.CodeHash).HasMaxLength(64);
+            code.HasOne<User>().WithMany().HasForeignKey(c => c.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Friendship>(friendship =>

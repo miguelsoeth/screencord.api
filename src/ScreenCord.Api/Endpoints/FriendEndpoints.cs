@@ -68,7 +68,9 @@ public static class FriendEndpoints
 
         var pattern = "%" + term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
         var users = await db.Users.AsNoTracking()
+            // Conta com e-mail ainda não confirmado não aparece: ainda não é de ninguém.
             .Where(u => u.Id != me &&
+                        !db.EmailAccounts.Any(a => a.UserId == u.Id && a.VerifiedAtUtc == null) &&
                         (EF.Functions.Like(u.Username, pattern, "\\") ||
                          (u.GlobalName != null && EF.Functions.Like(u.GlobalName, pattern, "\\"))))
             .OrderBy(u => u.Username)
