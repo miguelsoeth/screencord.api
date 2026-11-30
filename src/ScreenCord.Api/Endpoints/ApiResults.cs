@@ -9,5 +9,5 @@ public static class ApiResults
         Results.Json(new ErrorResponse(code, message), statusCode: statusCode);
 
     public static UserDto ToDto(this User user, RelationshipStatus relationship) =>
-        new(user.Id, user.DiscordId, user.Username, user.GlobalName, user.Discriminator, user.AvatarHash, relationship);
+        new(user.Id, user.PublicDiscordId, user.Username, user.GlobalName, user.Discriminator, user.AvatarHash, relationship, user.PublicKind);
 }

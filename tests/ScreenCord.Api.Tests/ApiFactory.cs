@@ -38,6 +38,52 @@ public sealed class FakeDiscordVerifier : IDiscordTokenVerifier
     }
 }
 
+/// <summary>Guarda os e-mails em vez de enviá-los; <see cref="LastCode"/> é o código do último.</summary>
+public sealed class FakeEmailSender : IEmailSender
+{
+    private readonly List<EmailMessage> _sent = [];
+
+    public bool IsAvailable { get; set; } = true;
+
+    public bool Fail { get; set; }
+
+    public IReadOnlyList<EmailMessage> Sent
+    {
+        get
+        {
+            lock (_sent)
+            {
+                return _sent.ToList();
+            }
+        }
+    }
+
+    public string? LastCode => Sent.Count == 0 ? null : System.Text.RegularExpressions.Regex.Match(Sent[^1].Text, @"\b\d{6}\b").Value;
+
+    public Task SendAsync(EmailMessage message, CancellationToken cancellationToken)
+    {
+        if (Fail)
+        {
+            throw new System.Net.Mail.SmtpException("falha simulada");
+        }
+
+        lock (_sent)
+        {
+            _sent.Add(message);
+        }
+
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>Relógio que só anda quando o teste manda.</summary>
+public sealed class ManualTimeProvider(DateTimeOffset start) : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = start;
+
+    public override DateTimeOffset GetUtcNow() => Now;
+}
+
 /// <summary>API real em memória, com SQLite em memória e o Discord simulado.</summary>
 /// <param name="settings">Configurações a mais (ex.: <c>RelayLimits:MaxHeight</c>), acima das do appsettings.</param>
 public sealed class ApiFactory(IReadOnlyDictionary<string, string?>? settings = null) : WebApplicationFactory<Program>
@@ -66,8 +112,23 @@ public sealed class ApiFactory(IReadOnlyDictionary<string, string?>? settings = 
 
             services.RemoveAll<IDiscordTokenVerifier>();
             services.AddSingleton<IDiscordTokenVerifier>(Discord);
+
+            services.RemoveAll<IEmailSender>();
+            services.AddSingleton<IEmailSender>(Email);
+
+            if (Time is { } time)
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton(time);
+            }
         });
     }
+
+    /// <summary>E-mails enviados pela API (em vez do SMTP).</summary>
+    public FakeEmailSender Email { get; } = new();
+
+    /// <summary>Relógio da API; sem ele, o do sistema.</summary>
+    public TimeProvider? Time { get; init; }
 
     protected override void Dispose(bool disposing)
     {

@@ -131,7 +131,7 @@ public static class GroupEndpoints
         var snapshot = presence.Snapshot(groupId);
         var connected = snapshot.UserIds.ToHashSet();
         var members = users
-            .Select(u => new GroupMemberDto(u.Id, u.DiscordId, u.Username, u.GlobalName, u.Discriminator, u.AvatarHash, connected.Contains(u.Id), IsOwner: u.Id == group.CreatedById))
+            .Select(u => new GroupMemberDto(u.Id, u.PublicDiscordId, u.Username, u.GlobalName, u.Discriminator, u.AvatarHash, connected.Contains(u.Id), IsOwner: u.Id == group.CreatedById, Kind: u.PublicKind))
             .ToList();
         return Results.Ok(new GroupDetailsDto(
             group.Id, group.Name, members, snapshot.Version, CanDelete: group.CreatedById == me, Settings: group.Settings, CanEdit: group.CreatedById == me));

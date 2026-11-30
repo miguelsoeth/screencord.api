@@ -34,6 +34,18 @@ builder.Services.AddHttpClient<IDiscordTokenVerifier, DiscordTokenVerifier>(clie
     client.DefaultRequestHeaders.UserAgent.ParseAdd("DiscordBot (https://localhost/screencord, 1.0.0)");
 });
 
+// E-mails das contas sem Discord (código de confirmação e recuperação da senha). Em desenvolvimento sem SMTP, o código vai para o log.
+builder.Services.Configure<SmtpOptions>(builder.Configuration.GetSection(SmtpOptions.SectionName));
+if (builder.Environment.IsDevelopment() &&
+    builder.Configuration.GetSection(SmtpOptions.SectionName).Get<SmtpOptions>() is not { IsConfigured: true })
+{
+    builder.Services.AddSingleton<IEmailSender, DevelopmentEmailSender>();
+}
+else
+{
+    builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
+}
+
 builder.Services
     .AddAuthentication(SessionTokens.Scheme)
     .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(SessionTokens.Scheme, null);
@@ -60,11 +72,13 @@ builder.Services.AddRateLimiter(options =>
             context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? ClientIp(context),
             _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
 
-    // O login consulta o Discord a cada chamada; fica com um limite mais apertado por IP.
+    // O login consulta o Discord, confere senha (PBKDF2, caro de propósito) ou manda e-mail a cada chamada; fica com um
+    // limite mais apertado por IP. RateLimits:LoginPerMinute existe para os testes, que fazem tudo do mesmo "IP".
+    var loginPerMinute = Math.Max(1, builder.Configuration.GetValue("RateLimits:LoginPerMinute", 10));
     options.AddPolicy(AuthEndpoints.LoginRateLimitPolicy, context =>
         RateLimitPartition.GetFixedWindowLimiter(
             ClientIp(context),
-            _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = loginPerMinute, Window = TimeSpan.FromMinutes(1) }));
 
     options.AddTelemetryRateLimit(ClientIp);
 });
@@ -126,6 +140,7 @@ app.UseAuthorization();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok", version, minClientVersion = minClientVersion.ToString(3) })).WithTags("Infra").WithSummary("Verificação de disponibilidade");
 app.MapAuthEndpoints();
+app.MapEmailAuthEndpoints();
 app.MapFriendEndpoints();
 app.MapGroupEndpoints();
 app.MapLimitsEndpoints();
